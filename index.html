@@ -1,0 +1,117 @@
+﻿<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'">
+<title>한글 CSV · 엑셀용 인코딩 변환기</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6ef;color:#163535;font:16px/1.6 system-ui,"Malgun Gothic",sans-serif;word-break:keep-all}
+main{max-width:820px;margin:auto;padding:5vh 20px}header,section,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{border-bottom:1px solid #cbd6cd;padding-bottom:18px}b{letter-spacing:.08em}small,footer{color:#48625c;font-size:14px}
+h1{font-size:clamp(28px,5vw,42px);letter-spacing:-.055em;margin:36px 0 4px;line-height:1.3}p{margin:8px 0 24px}
+article{padding:clamp(16px,4vw,32px);border:1px solid #dde2d9;border-radius:22px;background:white}
+button,select{font:inherit;cursor:pointer;padding:10px 16px;border:1px solid #bdcec6;border-radius:10px;background:white;color:inherit}
+button:hover{background:#eef6ef}#drop{background:#eff8f3;border:2px dashed #7ba797;padding:24px 8px;border-radius:14px;text-align:center;overflow-wrap:anywhere}
+#drop.over{background:#d3f4de}#name{display:block;font-weight:650;margin-bottom:14px}
+#pick,#save{background:#086555;color:white;border:0;font-weight:bold}#save:disabled{background:#e4eae7;color:#62716d;cursor:default}
+section{margin:22px 0 12px}pre{background:#163535;color:#dcf8e6;min-height:124px;max-height:240px;border-radius:12px;padding:18px;overflow:auto;font:15px/1.8 monospace}
+#status{font-size:14px;flex:1 1 190px;overflow-wrap:anywhere}footer{margin-top:18px}summary{cursor:pointer}
+</style>
+<main>
+<header><b>한글 CSV</b><small>로컬 변환 · 파일 전송 없음</small></header>
+<h1>엑셀에서 한글이 깨지나요?</h1>
+<p>원본 CSV를 선택하고 한글이 제대로 보이면 새 파일로 저장하세요.</p>
+<article>
+<div id="drop"><span id="name">CSV 파일을 여기에 놓으세요</span>
+<input hidden type="file" id="file" accept=".csv">
+<button id="pick">파일 선택</button> <button id="demo">예제로 체험</button></div>
+<section><strong>원문 미리보기</strong><label>원본 인코딩 <select id="encoding"><option value="auto">자동 감지</option><option value="utf-8">UTF-8</option><option value="euc-kr">CP949 / EUC-KR</option></select></label></section>
+<pre id="preview" tabindex="0">선택한 파일의 첫 2,000자까지 표시합니다.</pre>
+<div class="row"><span id="status" role="status">최대 10 MiB · 출력 UTF-8 BOM</span><button id="save" disabled>변환본 저장 ↓</button></div>
+</article>
+<footer><details><summary>변환 후에도 글자가 깨진다면?</summary><p>원본 인코딩을 직접 바꿔 보세요. 이미 물음표나 �로 저장된 글자는 복원할 수 없습니다. 이때는 처음 내려받은 원본을 사용하세요.</p></details>
+쉼표와 줄바꿈, 수식은 그대로 유지됩니다. 출처를 신뢰하는 파일만 엑셀에서 여세요.</footer>
+</main>
+<script id="codec">
+function convert(bytes, mode='auto') {
+  if (!bytes.length) throw Error('빈 파일입니다.')
+  if (bytes.includes(0)) throw Error('바이너리 또는 UTF-16 파일은 지원하지 않습니다.')
+  const labels = mode === 'auto' ? ['utf-8','euc-kr'] : [mode]
+  for (const label of labels) {
+    let value
+    try { value = new TextDecoder(label,{fatal:true}).decode(bytes) }
+    catch { continue }
+    if (!value.trim()) throw Error('파일에 데이터가 없습니다.')
+    return {value, label: label === 'utf-8' ? 'UTF-8' : 'CP949 / EUC-KR',
+      output: new TextEncoder().encode('\uFEFF'+value)}
+  }
+  throw Error('읽을 수 없습니다. 원본 파일과 인코딩을 확인하세요.')
+}
+</script>
+<script>
+const el = id => document.getElementById(id)
+let source, result, version = 0
+function show() {
+  result = null
+  el('save').disabled = true
+  if (!source) return
+  try {
+    result = convert(source.bytes, el('encoding').value)
+    el('preview').textContent = result.value.slice(0,2000)
+    el('status').textContent = result.label+' → UTF-8 BOM · 한글을 확인하세요.'
+    el('save').disabled = false
+  } catch (error) {
+    el('preview').textContent = '미리보기 없음'
+    el('status').textContent = error.message
+  }
+}
+async function load(file) {
+  const token = ++version
+  source = null
+  show()
+  el('name').textContent = file.name
+  el('encoding').value = 'auto'
+  el('preview').textContent = '미리보기 없음'
+  el('status').textContent = '읽는 중…'
+  if (!/\.csv$/i.test(file.name) || file.size > 10*1024*1024) {
+    el('status').textContent = '10 MiB 이하의 CSV 파일 한 개를 선택하세요.'
+    return
+  }
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer())
+    if (token !== version) return
+    source = {bytes,name:file.name}
+    show()
+  } catch { if (token === version) el('status').textContent = '파일을 읽지 못했습니다.' }
+}
+el('pick').onclick = () => el('file').click()
+el('file').onchange = e => {
+  if (e.target.files.length) load(e.target.files[0])
+  e.target.value = ''
+}
+el('encoding').onchange = show
+el('demo').onclick = () => load(new File([new Uint8Array([
+  0xc0,0xcc,0xb8,0xa7,44,0xc1,0xa1,0xbc,0xf6,13,10,
+  0xb0,0xa1,0xb3,0xaa,44,57,53,13,10,0xb4,0xd9,0xb6,0xf3,44,56,55
+])],'예제.csv'))
+const zone = el('drop')
+window.ondragover = window.ondrop = e => e.preventDefault()
+zone.ondragover = e => {e.preventDefault(); zone.classList.add('over')}
+zone.ondragleave = () => zone.classList.remove('over')
+zone.ondrop = e => {
+  e.preventDefault()
+  zone.classList.remove('over')
+  const files = e.dataTransfer.files
+  if (files.length === 1) load(files[0])
+  else load({name:'파일 한 개만 놓으세요'})
+}
+el('save').onclick = () => {
+  if (!result) return
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(new Blob([result.output],{type:'text/csv;charset=utf-8'}))
+  a.download = source.name.replace(/\.csv$/i,'-utf8.csv')
+  a.click()
+  setTimeout(()=>URL.revokeObjectURL(a.href),60000)
+}
+</script>
+</html>
