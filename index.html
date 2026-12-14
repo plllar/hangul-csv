@@ -16,6 +16,8 @@ button:hover{background:#eef6ef}#drop{background:#eff8f3;border:2px dashed #7ba7
 #pick,#save{background:#086555;color:white;border:0;font-weight:bold}#save:disabled{background:#e4eae7;color:#62716d;cursor:default}
 section{margin:22px 0 12px}pre{background:#163535;color:#dcf8e6;min-height:124px;max-height:240px;border-radius:12px;padding:18px;overflow:auto;font:15px/1.8 monospace}
 #status{font-size:14px;flex:1 1 190px;overflow-wrap:anywhere}footer{margin-top:18px}summary{cursor:pointer}
+nav{display:flex;flex-wrap:wrap;gap:12px;margin:18px 0}nav a{color:#086555;text-underline-offset:4px;font-size:14px}#stats{display:flex;gap:8px;flex-wrap:wrap}#stats span{padding:4px 10px;background:#eef6ef;border-radius:7px;font-size:14px}#status.warn{color:#8b4400;font-weight:bold}button:disabled{cursor:default}
+@media(max-width:480px){main{padding:16px 12px}h1{margin-top:20px}button{padding:9px 12px}#save{width:100%}}
 </style>
 <main>
 <header><b>한글 CSV</b><small>로컬 변환 · 파일 전송 없음</small></header>
@@ -26,23 +28,34 @@ section{margin:22px 0 12px}pre{background:#163535;color:#dcf8e6;min-height:124px
 <input hidden type="file" id="file" accept=".csv">
 <button id="pick">파일 선택</button> <button id="demo">예제로 체험</button></div>
 <section><strong>원문 미리보기</strong><label>원본 인코딩 <select id="encoding"><option value="auto">자동 감지</option><option value="utf-8">UTF-8</option><option value="euc-kr">CP949 / EUC-KR</option></select></label></section>
+<div id="stats"></div>
 <pre id="preview" tabindex="0">선택한 파일의 첫 2,000자까지 표시합니다.</pre>
 <div class="row"><span id="status" role="status">최대 10 MiB · 출력 UTF-8 BOM</span><button id="save" disabled>변환본 저장 ↓</button></div>
 </article>
+<nav aria-label="관련 도구"><a href="https://plllar.github.io/table-to-md-ko/">표를 마크다운으로 ↗</a><a href="https://plllar.github.io/hangul-name-check/">한글 파일명 검사 ↗</a><a href="https://github.com/plllar/hangul-csv/issues">오류 제보 ↗</a><a href="https://github.com/plllar/hangul-csv">GitHub · MIT</a></nav>
 <footer><details><summary>변환 후에도 글자가 깨진다면?</summary><p>원본 인코딩을 직접 바꿔 보세요. 이미 물음표나 �로 저장된 글자는 복원할 수 없습니다. 이때는 처음 내려받은 원본을 사용하세요.</p></details>
 쉼표와 줄바꿈, 수식은 그대로 유지됩니다. 출처를 신뢰하는 파일만 엑셀에서 여세요.</footer>
 </main>
 <script id="codec">
 function convert(bytes, mode='auto') {
+  if (!(bytes instanceof Uint8Array)) throw TypeError('Expected Uint8Array')
+  if (!['auto','utf-8','euc-kr'].includes(mode)) throw RangeError('Unsupported encoding')
   if (!bytes.length) throw Error('빈 파일입니다.')
   if (bytes.includes(0)) throw Error('바이너리 또는 UTF-16 파일은 지원하지 않습니다.')
+  const bom = bytes[0] === 239 && bytes[1] === 187 && bytes[2] === 191
+  if (bom && mode === 'auto') mode = 'utf-8'
   const labels = mode === 'auto' ? ['utf-8','euc-kr'] : [mode]
   for (const label of labels) {
     let value
     try { value = new TextDecoder(label,{fatal:true}).decode(bytes) }
     catch { continue }
     if (!value.trim()) throw Error('파일에 데이터가 없습니다.')
-    return {value, label: label === 'utf-8' ? 'UTF-8' : 'CP949 / EUC-KR',
+    let ambiguous = false
+    if (mode === 'auto' && label === 'utf-8' && /[^\x00-\x7f]/.test(value)) {
+      try { ambiguous = new TextDecoder('euc-kr',{fatal:true}).decode(bytes) !== value }
+      catch { /* Only UTF-8 decoded successfully. */ }
+    }
+    return {value, ambiguous, label: label === 'utf-8' ? 'UTF-8' : 'CP949 / EUC-KR',
       output: new TextEncoder().encode('\uFEFF'+value)}
   }
   throw Error('읽을 수 없습니다. 원본 파일과 인코딩을 확인하세요.')
@@ -52,6 +65,8 @@ function convert(bytes, mode='auto') {
 const el = id => document.getElementById(id)
 let source, result, version = 0
 function show() {
+  el('stats').replaceChildren()
+  el('status').className = ''
   result = null
   el('save').disabled = true
   if (!source) return
@@ -59,6 +74,16 @@ function show() {
     result = convert(source.bytes, el('encoding').value)
     el('preview').textContent = result.value.slice(0,2000)
     el('status').textContent = result.label+' → UTF-8 BOM · 한글을 확인하세요.'
+    const size = bytes => bytes.toLocaleString('ko-KR') + ' B'
+    for (const info of ['원본 ' + size(source.bytes.length), '결과 ' + size(result.output.length), result.value.length > 2000 ? '일부 미리보기' : '전체 미리보기']) {
+      const badge = document.createElement('span')
+      badge.textContent = info
+      el('stats').append(badge)
+    }
+    if (result.ambiguous) {
+      el('status').className = 'warn'
+      el('status').textContent = '두 인코딩 모두 읽을 수 있어 UTF-8을 표시합니다. 한글이 깨지면 CP949를 선택하세요.'
+    }
     el('save').disabled = false
   } catch (error) {
     el('preview').textContent = '미리보기 없음'
